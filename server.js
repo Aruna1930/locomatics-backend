@@ -4,21 +4,29 @@ const mongoose = require('mongoose');
 const cors = require('cors'); 
 require('dotenv').config(); 
 
-// Import Models
-const Asset = require('./models/Asset'); 
-const User = require('./models/User');
-const MaintenanceLog = require('./models/MaintenanceLog'); 
-
 const app = express();
 app.use(express.json());
 app.use(cors()); 
 
-// --- HEALTH CHECK ROUTE (Added to prevent "Cannot GET /" error) ---
-app.get('/', (req, res) => {
-    res.send('🚀 LOCOMATICS BACKEND IS LIVE ON RENDER!');
-});
+// 2. DATABASE CONNECTION
+const cloudURI = process.env.MONGO_URI || "mongodb+srv://arunaru0827_db_user:Naveen123@cluster0.ccmy61n.mongodb.net/locomatics?retryWrites=true&w=majority";
 
-// --- SCHEMA FOR EXPERT QUERIES ---
+mongoose.connect(cloudURI)
+    .then(() => console.log("✅ SUCCESS: Locomatics Cloud Database is LIVE!"))
+    .catch(err => console.log("❌ CONNECTION ERROR:", err));
+
+// 3. MODELS (Defined here for simplicity in single-file deployment)
+const assetSchema = new mongoose.Schema({
+    serialID: { type: String, required: true, unique: true },
+    productName: String,
+    manufactureYear: Number,
+    lastServiceDate: Number,
+    MTBF: Number,
+    degradationFactor: Number,
+    maintenanceTips: [String]
+});
+const Asset = mongoose.models.Asset || mongoose.model('Asset', assetSchema);
+
 const querySchema = new mongoose.Schema({
     assetId: String,
     technicianName: String,
@@ -29,25 +37,33 @@ const querySchema = new mongoose.Schema({
 });
 const Query = mongoose.models.Query || mongoose.model('Query', querySchema);
 
-// 2. DATABASE CONNECTION
-// On Render, make sure to add MONGO_URI in the 'Environment' tab
-const cloudURI = process.env.MONGO_URI || "mongodb+srv://arunaru0827_db_user:Naveen123@cluster0.ccmy61n.mongodb.net/locomatics?retryWrites=true&w=majority";
+const maintenanceLogSchema = new mongoose.Schema({
+    assetId: String,
+    statusFound: String,
+    technician: String,
+    inspectionDate: { type: Date, default: Date.now }
+});
+const MaintenanceLog = mongoose.models.MaintenanceLog || mongoose.model('MaintenanceLog', maintenanceLogSchema);
 
-mongoose.connect(cloudURI)
-    .then(() => console.log("✅ SUCCESS: Locomatics Cloud Database is LIVE!"))
-    .catch(err => console.log("❌ CONNECTION ERROR:", err));
+// 4. ROUTES
 
-// 3. ADMIN DASHBOARD ROUTE
-app.get('/queries', async (req, res) => {
+// Welcome Route (Prevents "Cannot GET /")
+app.get('/', (req, res) => {
+    res.send('🚀 LOCOMATICS BACKEND IS LIVE ON RENDER!');
+});
+
+// ADD NEW ASSET (The route you needed for Postman)
+app.post('/add-asset', async (req, res) => {
     try {
-        const allQueries = await Query.find().sort({ timestamp: -1 });
-        res.json(allQueries);
-    } catch (err) { 
-        res.status(500).json({ message: "Internal Server Error" }); 
+        const newAsset = new Asset(req.body);
+        await newAsset.save();
+        res.status(201).json({ message: "Asset added successfully", data: newAsset });
+    } catch (error) {
+        res.status(400).json({ message: "Error adding asset. ID might already exist.", error });
     }
 });
 
-// 4. QR SEARCH, PREDICTIVE LOGIC & HISTORY LOGGING
+// QR SEARCH & PREDICTIVE LOGIC (Module 2 & 3)
 app.get('/asset/:id', async (req, res) => {
     try {
         const valveId = req.params.id.trim();
@@ -57,100 +73,45 @@ app.get('/asset/:id', async (req, res) => {
             return res.status(404).json({ message: "Valve not found! Check QR code." });
         }
 
-        const latestQuery = await Query.findOne({ assetId: valveId }).sort({ timestamp: -1 });
-
-        // PREDICTIVE ENGINE CALCULATION (Module 3)
+        // PREDICTIVE ENGINE: Tnext = Tlast + (MTBF * Degradation)
         const Tnext = asset.lastServiceDate + (asset.MTBF * asset.degradationFactor);
         const currentYear = new Date().getFullYear();
         const isOverdue = Tnext < currentYear;
 
-        // AUTOMATIC AUDIT LOGGING (Module 2)
+        // Auto-Log this scan
         const newLog = new MaintenanceLog({
             assetId: valveId,
             statusFound: isOverdue ? "RED" : "GREEN",
-            technician: "User_Shed_01",
-            inspectionDate: new Date()
+            technician: "Technician_Alpha"
         });
         await newLog.save(); 
 
         res.json({
             status: "Success",
-            details: {
-                id: asset.serialID,
-                name: asset.productName,
-                manufactured: asset.manufactureYear || 1989
-            },
+            details: { id: asset.serialID, name: asset.productName, manufactured: asset.manufactureYear },
             maintenance: {
                 predictedNextService: Math.round(Tnext),
                 healthStatus: isOverdue ? "🔴 OVERDUE - REPAIR REQUIRED" : "✅ HEALTHY",
                 degradation: `${(asset.degradationFactor * 100)}% Efficiency`
             },
-            expertGuides: latestQuery && latestQuery.status === "Resolved" 
-                ? [`LIVE EXPERT ADVICE: ${latestQuery.adminReply}`, ...(asset.maintenanceTips || [])]
-                : (asset.maintenanceTips && asset.maintenanceTips.length > 0) 
-                    ? asset.maintenanceTips 
-                    : ["Standard maintenance protocol applies."]
+            tips: asset.maintenanceTips || ["Follow standard SOP."]
         });
-
     } catch (error) {
         res.status(500).json({ message: "Server error during scan" });
     }
 });
 
-// 5. FETCH ASSET HISTORY
-app.get('/history/:id', async (req, res) => {
-    try {
-        const history = await MaintenanceLog.find({ assetId: req.params.id.trim() }).sort({ inspectionDate: -1 });
-        res.json(history);
-    } catch (err) {
-        res.status(500).json({ message: "Error fetching history" });
-    }
-});
-
-// 6. EXPERT CONSULTATION ROUTES (Module 4)
+// EXPERT SYSTEM (Module 4)
 app.post('/ask-expert', async (req, res) => {
     try {
         const newQuery = new Query(req.body);
         await newQuery.save();
-        res.status(201).json({ message: "Query dispatched to HQ" });
-    } catch (error) {
-        res.status(400).json({ message: "Failed to send query" });
-    }
+        res.status(201).json({ message: "Query sent to HQ" });
+    } catch (error) { res.status(400).json({ message: "Post failed" }); }
 });
 
-app.post('/reply-query/:id', async (req, res) => {
-    try {
-        const { reply } = req.body;
-        await Query.findByIdAndUpdate(req.params.id, { 
-            adminReply: reply, 
-            status: "Resolved" 
-        });
-        res.json({ message: "Reply updated successfully" });
-    } catch (error) {
-        res.status(400).json({ message: "Error updating reply" });
-    }
-});
-
-// 7. USER AUTH ROUTES (Module 1)
-app.post('/signup', async (req, res) => {
-    try {
-        const newUser = new User(req.body);
-        await newUser.save();
-        res.status(201).json({ message: "User Registered Successfully!" });
-    } catch (error) { res.status(400).json({ message: "Registration failed" }); }
-});
-
-app.post('/login', async (req, res) => {
-    try {
-        const { username, password } = req.body;
-        const user = await User.findOne({ username, password });
-        if (!user) return res.status(401).json({ message: "Invalid Credentials" });
-        res.json({ message: "Login Successful", user });
-    } catch (error) { res.status(500).json({ message: "Login error" }); }
-});
-
-// 8. START SERVER
+// 5. START SERVER
 const PORT = process.env.PORT || 5000; 
 app.listen(PORT, '0.0.0.0', () => {
-    console.log(`🚀 LOCOMATICS SERVER IS LIVE ON PORT ${PORT}`);
+    console.log(`🚀 SERVER RUNNING ON PORT ${PORT}`);
 });
