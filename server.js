@@ -1,8 +1,8 @@
 // 1. IMPORTS & SETUP
 const express = require('express');
 const mongoose = require('mongoose');
-const cors = require('cors'); // Added CORS to allow your Mobile App to connect easily
-require('dotenv').config(); // Load variables from .env file
+const cors = require('cors'); 
+require('dotenv').config(); 
 
 // Import Models
 const Asset = require('./models/Asset'); 
@@ -11,7 +11,12 @@ const MaintenanceLog = require('./models/MaintenanceLog');
 
 const app = express();
 app.use(express.json());
-app.use(cors()); // Prevents "CORS Policy" errors during mobile testing
+app.use(cors()); 
+
+// --- HEALTH CHECK ROUTE (Added to prevent "Cannot GET /" error) ---
+app.get('/', (req, res) => {
+    res.send('🚀 LOCOMATICS BACKEND IS LIVE ON RENDER!');
+});
 
 // --- SCHEMA FOR EXPERT QUERIES ---
 const querySchema = new mongoose.Schema({
@@ -24,8 +29,8 @@ const querySchema = new mongoose.Schema({
 });
 const Query = mongoose.models.Query || mongoose.model('Query', querySchema);
 
-// 2. DATABASE CONNECTION (Cloud Ready)
-// Using process.env.MONGO_URI for security when you move to GitHub/Render
+// 2. DATABASE CONNECTION
+// On Render, make sure to add MONGO_URI in the 'Environment' tab
 const cloudURI = process.env.MONGO_URI || "mongodb+srv://arunaru0827_db_user:Naveen123@cluster0.ccmy61n.mongodb.net/locomatics?retryWrites=true&w=majority";
 
 mongoose.connect(cloudURI)
@@ -52,11 +57,9 @@ app.get('/asset/:id', async (req, res) => {
             return res.status(404).json({ message: "Valve not found! Check QR code." });
         }
 
-        // FETCH LATEST EXPERT ADVICE
         const latestQuery = await Query.findOne({ assetId: valveId }).sort({ timestamp: -1 });
 
         // PREDICTIVE ENGINE CALCULATION (Module 3)
-        // Formula: Tnext = Tlast_service + (MTBF * Degradation_Factor)
         const Tnext = asset.lastServiceDate + (asset.MTBF * asset.degradationFactor);
         const currentYear = new Date().getFullYear();
         const isOverdue = Tnext < currentYear;
@@ -78,7 +81,7 @@ app.get('/asset/:id', async (req, res) => {
                 manufactured: asset.manufactureYear || 1989
             },
             maintenance: {
-                predictedNextService: Math.round(Tnext), // Round for cleaner UI
+                predictedNextService: Math.round(Tnext),
                 healthStatus: isOverdue ? "🔴 OVERDUE - REPAIR REQUIRED" : "✅ HEALTHY",
                 degradation: `${(asset.degradationFactor * 100)}% Efficiency`
             },
